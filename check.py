@@ -1,4 +1,6 @@
 # this program receives a guess from the genetic algorithm and scores it
+import random
+
 WORD_LENGTH = 5
 GREEN, YELLOW, GRAY = "G", "Y", "X"
 
@@ -36,6 +38,22 @@ def check(guess, target):
             remaining[g] -= 1
 
     return feedback
+
+
+# oracle hiding the target word from the GA and scores guesses like wordle
+class Oracle:
+    def __init__(self, word_bank, seed=None):
+        rng = random.Random(seed)
+        self.target = rng.choice(word_bank)
+        self.queries = 0
+
+    def guess(self, word):
+        self.queries += 1
+        return check(word, self.target)
+
+    def reveal(self):
+        # to print results after the run
+        return self.target
 
 
 if __name__ == "__main__":
