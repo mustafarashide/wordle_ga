@@ -14,9 +14,9 @@ run GA once:
 * python3 ga.py --population-size 200 --selection-method rank --crossover-method single-point
   --crossover-probability 0.9 --mutation-probability 0.1 --max-generations 500
 
-run  one experiments:
+run one experiment:
 
-* python3 experiments.py baseline|population|selection|mutation|crossover|crossover-method|random
+* python3 experiments.py baseline | population | selection | mutation | crossover | crossover-method | random
 
 run all experiments:
 
