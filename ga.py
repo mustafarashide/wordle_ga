@@ -1,38 +1,52 @@
-# genetic algorithm that guesses the hidden wordle word using only the
-# oracle's green/yellow/gray feedback
+"""
+genetic algorithm that guesses the hidden wordle word. the oracle only gives
+back one number per guess (green = 3, yellow = 1, gray = 0), so selection is
+the only step that sees fitness, and crossover and mutation only see words.
+nothing is remembered between generations except the population itself.
+"""
 import argparse
 import random
 
-from check import Oracle, load_word_bank, WORD_LENGTH, GREEN, YELLOW, GRAY
+from check import Oracle, load_word_bank, WORD_LENGTH, MAX_SCORE
 
 ALPHABET = "abcdefghijklmnopqrstuvwxyz"
-POINTS = {GREEN: 3, YELLOW: 1, GRAY: 0}
-MAX_FITNESS = 3 * WORD_LENGTH
-SWAP = 0.3            # chance of a swap inside a mutation
-YELLOW_WEIGHT = 3     # a yellow position is this many times more likely to be swapped
-REPLACE_WRONG = 0.8   # chance to replace a letter known to be wrong
-REPLACE_YELLOW = 0.1  # chance to replace a yellow letter
+
+
+"""we are not using this anymore based on feedback"""
+# POINTS = {GREEN: 3, YELLOW: 1, GRAY: 0}
+# MAX_FITNESS = 3 * WORD_LENGTH
+# SWAP = 0.3            # chance of a swap inside a mutation
+# YELLOW_WEIGHT = 3     # a yellow position is this many times more likely to be swapped
+# REPLACE_WRONG = 0.8   # chance to replace a letter known to be wrong
+# REPLACE_YELLOW = 0.1  # chance to replace a yellow letter
 
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Wordle genetic algorithm")
-    parser.add_argument("--population-size", type=int, default=200)
+    parser.add_argument("--population-size", type=int, default=50)   # new baseline population at 50
     parser.add_argument("--selection-method", choices=["roulette", "rank"], default="roulette")
-    parser.add_argument("--crossover-probability", type=float, default=1.0)
-    parser.add_argument("--mutation-probability", type=float, default=1.0,
-                        help="chance a child is mutated at all (0 = no mutation)")
+    parser.add_argument("--crossover-method", choices=["single-point", "uniform"], default="uniform")
+    parser.add_argument("--crossover-probability", type=float, default=0.9)
+    parser.add_argument("--mutation-probability", type=float, default=0.1,
+                        help="chance that each letter of a child is replaced by a random letter")
     parser.add_argument("--random-seed", type=int, default=42, help="also picks the target")
     parser.add_argument("--max-generations", type=int, default=500)
     return parser.parse_args(argv)
 
 
+# new random word method
+def random_word(rng):
+    word = ""
+    for i in range(WORD_LENGTH):
+        word += rng.choice(ALPHABET)
+    return word
+
+
+
+# changed this based on what prof. said
 def evaluate(word, oracle):
-    # one oracle query per individual
-    feedback = oracle.guess(word)
-    score = 0
-    for tile in feedback:
-        score += POINTS[tile]
-    return {"word": word, "feedback": feedback, "fitness": score}
+    # one oracle query per individual; the score is all the GA ever learns
+    return {"word": word, "fitness": oracle.score(word)}
 
 
 def pick(items, weights, rng):
@@ -49,7 +63,13 @@ def pick(items, weights, rng):
     return items[len(items) - 1]
 
 
-def selection_weights(population, method):
+# prof. said we can use letter diversity as a tied breaker
+def diversity(word):
+    # number of different letters; a word with more distinct letters tests more of them
+    return len(set(word))
+
+
+def selection_weights(population, method, rng):
     if method == "roulette":
         # fitness + 1 so a zero score still has a small chance
         weights = []
@@ -57,117 +77,36 @@ def selection_weights(population, method):
             weights.append(person["fitness"] + 1)
         return weights
 
-    # rank: worst = 1, ties share a rank, then skip (standard competition ranking)
+    # rank: worst = 1, best = n, every individual gets its own rank.
+    # ties in fitness go to the word with more distinct letters, and any tie
+    # left after that is broken at random like prof. said
     order = list(range(len(population)))
-    order.sort(key=lambda i: population[i]["fitness"])
+    rng.shuffle(order)
+    order.sort(key=lambda i: (population[i]["fitness"], diversity(population[i]["word"])))
     weights = [0] * len(population)
     for position in range(len(order)):
-        if position == 0 or population[order[position]]["fitness"] != population[order[position - 1]]["fitness"]:
-            rank = position + 1
-        weights[order[position]] = rank
+        weights[order[position]] = position + 1
     return weights
 
 
-def known_letters(parent):
-    # counts of green/yellow letters, and grays that rule a letter out entirely
-    counts = {}
+def crossover(a, b, method, rng):
+    # works on the letters alone; the parents' scores are not used here
+    if method == "single-point":
+        cut = rng.randint(1, WORD_LENGTH - 1)
+        return a[:cut] + b[cut:]
+    child = ""
     for i in range(WORD_LENGTH):
-        if parent["feedback"][i] != GRAY:
-            counts[parent["word"][i]] = counts.get(parent["word"][i], 0) + 1
-    grays = []
+        child += rng.choice([a, b])[i]
+    return child
+
+
+def mutate(word, probability, rng):
+    # each letter is independently replaced by a random letter
+    letters = list(word)
     for i in range(WORD_LENGTH):
-        letter = parent["word"][i]
-        if parent["feedback"][i] == GRAY and letter not in counts:
-            grays.append(letter)
-    return counts, grays
-
-
-def crossover(a, b, rng):
-    # labels use the tile letters: G = green, Y = yellow, X = known wrong
-    child = [None] * WORD_LENGTH
-    labels = [None] * WORD_LENGTH
-
-    # step 1: greens from either parent keep their position
-    for i in range(WORD_LENGTH):
-        for parent in [a, b]:
-            if parent["feedback"][i] == GREEN:
-                child[i] = parent["word"][i]
-                labels[i] = GREEN
-
-    # step 2: yellows = larger parent count (not the sum) minus greens placed
-    counts_a = known_letters(a)[0]
-    counts_b = known_letters(b)[0]
-    yellows = []
-    for letter in ALPHABET:
-        needed = max(counts_a.get(letter, 0), counts_b.get(letter, 0)) - child.count(letter)
-        for k in range(needed):
-            yellows.append(letter)
-    if len(yellows) > child.count(None):
-        rng.shuffle(yellows)
-        yellows = yellows[:child.count(None)]
-
-    # step 3: place yellows where neither parent had them yellow
-    for letter in yellows:
-        open_spots = []
-        allowed = []
-        for i in range(WORD_LENGTH):
-            if child[i] is None:
-                open_spots.append(i)
-                tried = False
-                for parent in [a, b]:
-                    if parent["feedback"][i] == YELLOW and parent["word"][i] == letter:
-                        tried = True
-                if not tried:
-                    allowed.append(i)
-        if len(allowed) == 0:
-            allowed = open_spots
-        spot = rng.choice(allowed)
-        child[spot] = letter
-        labels[spot] = YELLOW
-
-    # step 4: fill the rest with a parent's letter (known to be wrong there)
-    for i in range(WORD_LENGTH):
-        if child[i] is None:
-            child[i] = rng.choice([a, b])["word"][i]
-            labels[i] = GRAY
-
-    return child, labels
-
-
-def mutate(child, labels, grays, rng):
-    letters = []
-    for letter in ALPHABET:
-        if letter not in grays:
-            letters.append(letter)
-
-    # replace: high chance for known-wrong letters, low chance for yellows
-    for i in range(WORD_LENGTH):
-        if labels[i] == GRAY and rng.random() < REPLACE_WRONG:
-            child[i] = rng.choice(letters)
-        elif labels[i] == YELLOW and rng.random() < REPLACE_YELLOW:
-            child[i] = rng.choice(letters)
-            labels[i] = GRAY
-
-    # swap: two non-green positions, the first one biased toward yellows
-    if rng.random() < SWAP:
-        spots = []
-        weights = []
-        for i in range(WORD_LENGTH):
-            if labels[i] != GREEN:
-                spots.append(i)
-                if labels[i] == YELLOW:
-                    weights.append(YELLOW_WEIGHT)
-                else:
-                    weights.append(1)
-        if len(spots) >= 2:
-            first = pick(spots, weights, rng)
-            spots.remove(first)
-            second = rng.choice(spots)
-            temp = child[first]
-            child[first] = child[second]
-            child[second] = temp
-
-    return "".join(child)
+        if rng.random() < probability:
+            letters[i] = rng.choice(ALPHABET)
+    return "".join(letters)
 
 
 def report(generation, population, history, verbose):
@@ -177,8 +116,8 @@ def report(generation, population, history, verbose):
         total += person["fitness"]
     history.append({"best": best["fitness"], "avg": total / len(population)})
     if verbose:
-        print(f"gen {generation:3d}  best {best['word']} {''.join(best['feedback'])} "
-              f"fitness {best['fitness']:2d}  avg {total / len(population):.2f}")
+        print(f"gen {generation:3d}  best {best['word']} fitness {best['fitness']:2d}  "
+              f"avg {total / len(population):.2f}")
     return best
 
 
@@ -190,36 +129,27 @@ def run(args, word_bank, verbose=True):
 
     population = []
     for k in range(args.population_size):
-        word = ""
-        for i in range(WORD_LENGTH):
-            word += rng.choice(ALPHABET)
-        population.append(evaluate(word, oracle))
+        population.append(evaluate(random_word(rng), oracle))
 
     generation = 0
     best = report(generation, population, history, verbose)
-    while best["fitness"] < MAX_FITNESS and generation < args.max_generations:
+    while best["fitness"] < MAX_SCORE and generation < args.max_generations:
         generation += 1
-        weights = selection_weights(population, args.selection_method)
+        weights = selection_weights(population, args.selection_method, rng)
         children = []
         for k in range(args.population_size):
-            a = pick(population, weights, rng)
-            b = pick(population, weights, rng)
+            a = pick(population, weights, rng)["word"]
+            b = pick(population, weights, rng)["word"]
             if rng.random() < args.crossover_probability:
-                child, labels = crossover(a, b, rng)
+                child = crossover(a, b, args.crossover_method, rng)
             else:
-                # no crossover: copy parent a, its tiles become the labels
-                child = list(a["word"])
-                labels = list(a["feedback"])
-            if rng.random() < args.mutation_probability:
-                grays = known_letters(a)[1] + known_letters(b)[1]
-                word = mutate(child, labels, grays, rng)
-            else:
-                word = "".join(child)
-            children.append(evaluate(word, oracle))
+                child = a
+            child = mutate(child, args.mutation_probability, rng)
+            children.append(evaluate(child, oracle))
         population = children
         best = report(generation, population, history, verbose)
 
-    result = {"target": oracle.reveal(), "found": best["fitness"] == MAX_FITNESS,
+    result = {"target": oracle.reveal(), "found": best["fitness"] == MAX_SCORE,
               "generations": generation, "guesses": oracle.queries}
     return result, history
 
