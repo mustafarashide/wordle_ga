@@ -1,6 +1,12 @@
-# runs the part 4 experiments: each configuration over 10 seeds, prints a
-# results table and saves a fitness-over-generations plot
-#   usage: python3 experiments.py baseline|population|selection|mutation|crossover|crossover-method|random
+# runs the part 4 experiments: each configuration over 10 seeds. for each
+# experiment it prints a results table, saves a fitness-over-generations plot
+# (figures/<name>.png) and writes two csv files:
+#   results/<name>_seeds.csv        one row per configuration and seed
+#   results/<name>_generations.csv  best and average fitness for every generation of every run
+#   usage: python3 experiments.py <name>   (or "all" to run every experiment,
+#   which also writes results/all_seeds.csv with the per-seed rows of every experiment)
+import csv
+import os
 import sys
 
 import matplotlib
@@ -13,6 +19,11 @@ import random_search
 from check import load_word_bank, MAX_SCORE
 
 SEEDS = range(1, 11)
+
+# output folders sit next to this file, whichever folder you run it from
+HERE = os.path.dirname(os.path.abspath(__file__))
+RESULTS_DIR = os.path.join(HERE, "results")
+FIGURES_DIR = os.path.join(HERE, "figures")
 
 # baseline = ga.py defaults; each experiment changes one parameter.
 # "random" compares the baseline GA with random search (part 4.2)
@@ -30,6 +41,11 @@ EXPERIMENTS = {
     "crossover-method": ("crossover method", [["--crossover-method", "single-point"],
                                               ["--crossover-method", "uniform"]]),
     "random": ("GA vs random search", [[], "random"]),
+    # checks used in the discussion of selection and mutation
+    "rank-ties": ("rank tie-break", [["--selection-method", "rank", "--rank-ties", "diversity"],
+                                     ["--selection-method", "rank", "--rank-ties", "random"]]),
+    "no-mutation": ("population size, no mutation", [["--mutation-probability", "0", "--population-size", "50"],
+                                                     ["--mutation-probability", "0", "--population-size", "200"]]),
 }
 
 
@@ -77,10 +93,11 @@ def run_ga(flags, word_bank):
     for seed in SEEDS:
         args = ga.parse_args(flags + ["--random-seed", str(seed)])
         result, history = ga.run(args, word_bank, verbose=False)
-        rows.append({"found": result["found"], "generations": result["generations"],
-                     "guesses": result["guesses"], "best": history[len(history) - 1]["best"]})
+        rows.append({"seed": seed, "target": result["target"], "found": result["found"],
+                     "generations": result["generations"], "guesses": result["guesses"],
+                     "best": history[len(history) - 1]["best"], "gen0": history[0]["best"]})
         histories.append(history)
-    label = "baseline" if len(flags) == 0 else flags[1]
+    label = "baseline" if len(flags) == 0 else flags[len(flags) - 1]
     return label, rows, histories
 
 
@@ -92,8 +109,9 @@ def run_random(word_bank):
     histories = []
     for seed in SEEDS:
         result, history = random_search.run(budget, seed, word_bank, block_size=defaults.population_size)
-        rows.append({"found": result["found"], "generations": len(history) - 1,
-                     "guesses": result["guesses"], "best": result["best"]})
+        rows.append({"seed": seed, "target": result["target"], "found": result["found"],
+                     "generations": len(history) - 1, "guesses": result["guesses"],
+                     "best": result["best"], "gen0": history[0]["best"]})
         histories.append(history)
     return "random search", rows, histories
 
@@ -127,23 +145,40 @@ def plot(axes, label, histories):
         axis.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(integer=True))
 
 
-def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in EXPERIMENTS:
-        print("usage: python3 experiments.py " + "|".join(EXPERIMENTS.keys()))
-        sys.exit(1)
-    name = sys.argv[1]
+def write_csvs(name, results):
+    # results = list of (label, rows, histories), one entry per configuration
+    with open(os.path.join(RESULTS_DIR, f"{name}_seeds.csv"), "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["experiment", "setting", "seed", "target", "found", "generations",
+                         "guesses", "gen0_best_fitness", "final_best_fitness"])
+        for label, rows, histories in results:
+            for row in rows:
+                writer.writerow([name, label, row["seed"], row["target"], row["found"],
+                                 row["generations"], row["guesses"], row["gen0"], row["best"]])
+    with open(os.path.join(RESULTS_DIR, f"{name}_generations.csv"), "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["experiment", "setting", "seed", "generation", "best_fitness", "avg_fitness"])
+        for label, rows, histories in results:
+            for i in range(len(rows)):
+                for g in range(len(histories[i])):
+                    writer.writerow([name, label, rows[i]["seed"], g, histories[i][g]["best"],
+                                     round(histories[i][g]["avg"], 4)])
+
+
+def run_experiment(name, word_bank):
     title, configs = EXPERIMENTS[name]
-    word_bank = load_word_bank()
 
     print(f"## {title} ({len(SEEDS)} seeds each)\n")
     print("| setting | found | generations (mean ± sd) | guesses (mean ± sd) | final best fitness (mean ± sd) |")
 
     figure, axes = plt.subplots(1, 2, figsize=(11, 4))
+    results = []
     for config in configs:
         if config == "random":
             label, rows, histories = run_random(word_bank)
         else:
             label, rows, histories = run_ga(config, word_bank)
+        results.append((label, rows, histories))
         print_row(label, rows)
         plot(axes, label, histories)
 
@@ -156,8 +191,32 @@ def main():
         axis.legend(title=title)
     figure.suptitle(f"{title}: mean ± 1 sd over {len(SEEDS)} seeds")
     figure.tight_layout()
-    figure.savefig(f"{name}.png", dpi=120)
-    print(f"\nplot saved to {name}.png")
+    figure.savefig(os.path.join(FIGURES_DIR, f"{name}.png"), dpi=120)
+    plt.close(figure)
+    write_csvs(name, results)
+    print(f"\nsaved figures/{name}.png, results/{name}_seeds.csv and results/{name}_generations.csv\n")
+
+
+def main():
+    names = list(EXPERIMENTS.keys())
+    if len(sys.argv) != 2 or (sys.argv[1] not in EXPERIMENTS and sys.argv[1] != "all"):
+        print("usage: python3 experiments.py <name>, where <name> is all or one of: " + ", ".join(names))
+        sys.exit(1)
+    word_bank = load_word_bank()
+    os.makedirs(RESULTS_DIR, exist_ok=True)
+    os.makedirs(FIGURES_DIR, exist_ok=True)
+    if sys.argv[1] == "all":
+        for name in names:
+            run_experiment(name, word_bank)
+        # one file with the per-seed rows of every experiment
+        with open(os.path.join(RESULTS_DIR, "all_seeds.csv"), "w", newline="") as out:
+            for i in range(len(names)):
+                with open(os.path.join(RESULTS_DIR, f"{names[i]}_seeds.csv")) as f:
+                    lines = f.readlines()
+                out.writelines(lines if i == 0 else lines[1:])
+        print("saved results/all_seeds.csv")
+    else:
+        run_experiment(sys.argv[1], word_bank)
 
 
 if __name__ == "__main__":

@@ -20,7 +20,7 @@ run one experiment:
 
 run all experiments:
 
-* for e in baseline population selection mutation crossover crossover-method random; do python3 experiments.py $e; done
+* python3 experiments.py all
 
 score a guess against target:
 

@@ -1,0 +1,11 @@
+experiment,setting,seed,target,found,generations,guesses,gen0_best_fitness,final_best_fitness
+baseline,baseline,1,digit,True,18,950,7,15
+baseline,baseline,2,blunt,True,58,2950,6,15
+baseline,baseline,3,hence,True,37,1900,5,15
+baseline,baseline,4,heath,True,16,850,6,15
+baseline,baseline,5,ivory,True,13,700,6,15
+baseline,baseline,6,canon,True,29,1500,4,15
+baseline,baseline,7,offal,True,33,1700,4,15
+baseline,baseline,8,guava,True,36,1850,6,15
+baseline,baseline,9,stake,True,12,650,7,15
+baseline,baseline,10,awash,True,43,2200,4,15

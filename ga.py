@@ -23,8 +23,10 @@ ALPHABET = "abcdefghijklmnopqrstuvwxyz"
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Wordle genetic algorithm")
-    parser.add_argument("--population-size", type=int, default=50)   # new baseline population at 50
+    parser.add_argument("--population-size", type=int, default=50)
     parser.add_argument("--selection-method", choices=["roulette", "rank"], default="roulette")
+    parser.add_argument("--rank-ties", choices=["diversity", "random"], default="diversity",
+                        help="how rank selection breaks ties in fitness")
     parser.add_argument("--crossover-method", choices=["single-point", "uniform"], default="uniform")
     parser.add_argument("--crossover-probability", type=float, default=0.9)
     parser.add_argument("--mutation-probability", type=float, default=0.1,
@@ -69,7 +71,7 @@ def diversity(word):
     return len(set(word))
 
 
-def selection_weights(population, method, rng):
+def selection_weights(population, method, rng, ties="diversity"):
     if method == "roulette":
         # fitness + 1 so a zero score still has a small chance
         weights = []
@@ -78,11 +80,14 @@ def selection_weights(population, method, rng):
         return weights
 
     # rank: worst = 1, best = n, every individual gets its own rank.
-    # ties in fitness go to the word with more distinct letters, and any tie
-    # left after that is broken at random like prof. said
+    # ties in fitness go to the word with more distinct letters (ties="diversity"),
+    # and any tie left after that is broken at random
     order = list(range(len(population)))
     rng.shuffle(order)
-    order.sort(key=lambda i: (population[i]["fitness"], diversity(population[i]["word"])))
+    if ties == "diversity":
+        order.sort(key=lambda i: (population[i]["fitness"], diversity(population[i]["word"])))
+    else:
+        order.sort(key=lambda i: population[i]["fitness"])
     weights = [0] * len(population)
     for position in range(len(order)):
         weights[order[position]] = position + 1
@@ -135,7 +140,7 @@ def run(args, word_bank, verbose=True):
     best = report(generation, population, history, verbose)
     while best["fitness"] < MAX_SCORE and generation < args.max_generations:
         generation += 1
-        weights = selection_weights(population, args.selection_method, rng)
+        weights = selection_weights(population, args.selection_method, rng, args.rank_ties)
         children = []
         for k in range(args.population_size):
             a = pick(population, weights, rng)["word"]

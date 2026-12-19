@@ -1,0 +1,21 @@
+experiment,setting,seed,target,found,generations,guesses,gen0_best_fitness,final_best_fitness
+random,baseline,1,digit,True,18,950,7,15
+random,baseline,2,blunt,True,58,2950,6,15
+random,baseline,3,hence,True,37,1900,5,15
+random,baseline,4,heath,True,16,850,6,15
+random,baseline,5,ivory,True,13,700,6,15
+random,baseline,6,canon,True,29,1500,4,15
+random,baseline,7,offal,True,33,1700,4,15
+random,baseline,8,guava,True,36,1850,6,15
+random,baseline,9,stake,True,12,650,7,15
+random,baseline,10,awash,True,43,2200,4,15
+random,random search,1,digit,False,500,25050,7,10
+random,random search,2,blunt,False,500,25050,6,10
+random,random search,3,hence,False,500,25050,5,9
+random,random search,4,heath,False,500,25050,6,10
+random,random search,5,ivory,False,500,25050,6,12
+random,random search,6,canon,False,500,25050,4,12
+random,random search,7,offal,False,500,25050,4,12
+random,random search,8,guava,False,500,25050,6,10
+random,random search,9,stake,False,500,25050,7,12
+random,random search,10,awash,False,500,25050,4,10
